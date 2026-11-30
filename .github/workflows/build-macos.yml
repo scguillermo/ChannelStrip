@@ -1,0 +1,54 @@
+# Compila y valida el plugin en macOS en cada cambio (GitHub Actions).
+# Se activa al subir el proyecto a un repositorio de GitHub; no requiere configuración.
+name: Build y pruebas (macOS)
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar (CMake + Xcode)
+        run: cmake -B build -G Xcode -DCS_BUILD_TESTS=ON
+
+      - name: Compilar (Release, universal arm64 + x86_64)
+        run: cmake --build build --config Release -- -quiet
+
+      - name: Pruebas numéricas del DSP
+        run: ./build/Release/DspTests
+
+      - name: Validar Audio Unit (auval de Apple)
+        continue-on-error: true
+        run: |
+          killall -9 AudioComponentRegistrar || true
+          sleep 2
+          auval -v aufx Chst Mest
+
+      - name: Validar con pluginval (AU y VST3)
+        continue-on-error: true
+        run: |
+          curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          PV=pluginval.app/Contents/MacOS/pluginval
+          $PV --strictness-level 8 --validate-in-process --skip-gui-tests --timeout-ms 300000 \
+              --validate "$HOME/Library/Audio/Plug-Ins/VST3/Channel Strip.vst3"
+          $PV --strictness-level 8 --validate-in-process --skip-gui-tests --timeout-ms 300000 \
+              --validate "$HOME/Library/Audio/Plug-Ins/Components/Channel Strip.component"
+
+      - name: Empaquetar binarios
+        run: |
+          mkdir -p dist
+          cp -R "$HOME/Library/Audio/Plug-Ins/Components/Channel Strip.component" dist/
+          cp -R "$HOME/Library/Audio/Plug-Ins/VST3/Channel Strip.vst3" dist/
+          cd dist && zip -qry ../ChannelStrip-macOS.zip .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChannelStrip-macOS
+          path: ChannelStrip-macOS.zip
